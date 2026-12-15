@@ -15,6 +15,8 @@ public final class CoordinatorService extends Service {
   String k=Contract.k(s,"");
   if(!b.getBoolean("enabled")||b.getBoolean("override")||!b.getBoolean(k+"intent")
     ||!b.getBoolean(k+"wfc")||!Contract.bound(b,s))return false;
+  if(Contract.VENUS&&s==0&&b.getBoolean("venusFollow")&&!b.getBoolean("venusApproved")
+      &&!b.getBoolean("s0.wfcAvailable")&&!b.getBoolean("s0.cell"))return true;
   boolean applied=completed||(Contract.VENUS&&b.getInt(k+"radio",-1)==0);
   return !RecoveryState.settled(b.getBoolean(k+"wfcAvailable"),b.getBoolean(k+"wfcUser"),
     b.getBoolean(k+"paused"),applied);
@@ -26,6 +28,12 @@ public final class CoordinatorService extends Service {
    boolean completed=completedHal[s]==b.getLong(k+"imsHalEpoch")&&completedPid[s]==b.getInt("phonePid");
    if(!needsRecovery(b,s,completed))continue;
    tasks=true;if(!b.getBoolean("wifi")||!RecoveryState.stable(now,stable)||Contract.blocked(b,s)||failed[s]||now<retry[s])continue;
+   if(Contract.VENUS&&s==0&&b.getBoolean("venusFollow")&&b.getInt("s1.subId",-1)<0){
+    if(!b.getBoolean("venusIdle")||b.getBoolean("hasDraft")||!b.getBoolean("s0.imsSender")||
+       !b.getBoolean("imsNetworkQueryReady")||b.getInt("s0.simState")!=android.telephony.TelephonyManager.SIM_STATE_READY||
+       Coordinator.activation(b,1,false)!=VenusActivation.REOPEN||
+       CountryPolicy.normalize(b.getString("s0.simCountry")).isEmpty())continue;
+   }
    if(b.getBoolean(k+"paused")&&b.getInt(k+"recovery",0)==0)continue;
    final int slot=s;final long epoch=b.getLong("epoch");final boolean paused=b.getBoolean(k+"paused");if(!Coordinator.busy.compareAndSet(false,true))return;
    try{Coordinator.WORK.execute(()->{Coordinator c=new Coordinator(this,text->{});try{

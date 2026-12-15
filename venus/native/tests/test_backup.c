@@ -167,6 +167,22 @@ int main(void) {
         remove_dir(d,path);
     }
 
-    puts("PASS: atomic no-overwrite backup, short writes, fsync/close/link/unlink failures, cleanup, and preservation");
+    make_dir(path,&d);
+    reset_faults();
+    memset(original,0,SIZE);
+    original[8]=1; original[9]=2; original[ROAM]=2;
+    assert(service_valid(original));
+    assert(!roaming_backup(d,original,1));
+    assert(roaming_backup(d,original,0));
+    original[ROAM]=1;
+    assert(roaming_backup(d,original,1));
+    original[40]=1;
+    assert(!roaming_backup(d,original,1));
+    assert(!roaming_backup(d,original,0));
+    original[ROAM]=0;
+    assert(!service_valid(original));
+    assert(!unlinkat(d,"se0-OS2.0.3.0.UKBMIXM.bin",0));
+    remove_dir(d,path);
+    puts("PASS: isolated roaming backup, atomic creation, fault injection and cleanup");
     return 0;
 }

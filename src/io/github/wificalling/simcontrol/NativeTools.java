@@ -54,7 +54,9 @@ final class NativeTools {
     }
     private static Output venusTool(Context c,String op)throws Exception{
         boolean sync=op.matches("[A-Z]{2}")&&!CountryPolicy.normalize(op).isEmpty();
-        if(!Contract.VENUS||!sync&&!Arrays.asList("read","read1","restore","nas0","nas1").contains(op))throw new IllegalArgumentException();
+        boolean service=op.matches("(roaming0|restore-roaming0|refresh0) [A-Z]{2}")&&
+                !CountryPolicy.normalize(op.substring(op.length()-2)).isEmpty();
+        if(!Contract.VENUS||!sync&&!service&&!Arrays.asList("read","read1","restore","nas0","nas1").contains(op))throw new IllegalArgumentException();
         String args=sync?"sync "+op:op;
         synchronized(LOCK){
             File f=File.createTempFile("venus-country", ".bin",c.createDeviceProtectedStorageContext().getCacheDir());
@@ -65,6 +67,18 @@ final class NativeTools {
                     "cp "+quote(f.getAbsolutePath())+" \"$d/tool\"\nchmod 700 \"$d/tool\"\n\"$d/tool\" "+args+"\n");
             }finally{f.delete();}
         }
+    }
+    static boolean enableRoaming(Context c,String iso)throws Exception{
+        Output r=venusTool(c,"roaming0 "+iso);
+        List<String> lines=Arrays.asList(r.text.split("\\r?\\n"));
+        if(r.code==0&&lines.contains("roaming=1 changed=0"))return false;
+        if(r.code==0&&lines.contains("roaming=1 changed=1 verified=1024"))return true;
+        throw new IOException("基带漫游开关校验失败，代码 "+r.code);
+    }
+    static void refreshSlot(Context c,String iso)throws Exception{
+        Output r=venusTool(c,"refresh0 "+iso);
+        if(r.code==0&&r.text.contains("EFS_REFRESH_OK=1"))return;
+        throw new IOException("基带配置等待重新加载，代码 "+r.code);
     }
     static String venusCountry(Context c,String op)throws Exception{
         int slot="read1".equals(op)?1:0;

@@ -16,7 +16,8 @@ final class Coordinator {
  static VenusActivation activation(Bundle b,int mask,boolean automatic){
   return VenusActivation.select(Contract.VENUS&&"OS2.0.3.0.UKBMIXM".equals(Build.VERSION.INCREMENTAL),
     mask,b.getInt("s0.subId",-1),b.getInt("s1.subId",-1),
-    b.getInt("s1.simState",-1)==android.telephony.TelephonyManager.SIM_STATE_ABSENT,automatic);
+    b.getInt("s1.simState",-1)==android.telephony.TelephonyManager.SIM_STATE_ABSENT,
+    automatic&&!b.getBoolean("venusFollow"));
  }
  private int awaitingRegistration;
  String completionMessage(){
@@ -51,10 +52,12 @@ final class Coordinator {
   String before=NativeTools.venusCountry(context,"read");
   checkSession(0,epoch,initial);
   String target=CountryPolicy.normalize(initial.getString("s0.simCountry",""));
-  String after=syncSim&&!target.equals(before)?NativeTools.venusCountry(context,target):before;
+  Bundle live=state();
+  boolean sync=syncSim&&!live.getBoolean("s0.imsRegistered")&&!live.getBoolean("s0.wfcAvailable");
+  String after=sync&&!target.equals(before)?NativeTools.venusCountry(context,target):before;
   ActivationTrace.write(context,0,stage+" EFS="+before+" -> "+after);
   QueryStore.recordEfs(context,this,initial,0,after);
-  if(syncSim&&!target.equals(after))throw new IllegalStateException("持久地区回读 "+after);
+  if(sync&&!target.equals(after))throw new IllegalStateException("持久地区回读 "+after);
   checkSession(0,epoch,initial);
  }
  void check(long epoch)throws Exception{Bundle b=state();if(b.getLong("epoch")!=epoch||b.getBoolean("override"))throw new IllegalStateException("操作已取消，请重新确认");if(SystemClock.elapsedRealtime()-b.getLong("phoneTime",0)>5000||b.getInt("phonePid",-1)<1)throw new IllegalStateException("电话服务尚未连接");}
@@ -77,6 +80,9 @@ final class Coordinator {
   check(epoch);Bundle sampled=state();
   VenusActivation plan=explicit==null?activation(sampled,mask,automatic):explicit;
   boolean verifyCountry=plan.checkCountry,temporaryDns=plan.temporaryDns;
+  if(verifyCountry&&sampled.containsKey("venusIdle")&&!sampled.getBoolean("venusIdle"))
+   throw new IllegalStateException("等待通话结束");
+  if(automatic&&verifyCountry&&(sampled.getBoolean("s0.wfcAvailable")||sampled.getBoolean("s0.imsRegistered")))return;
   if(!sampled.getBoolean("wifiReconnectReady"))throw new IllegalStateException("请重启手机以加载 Wi-Fi 重连与保护豁免");
   if(mask<1||mask>3)throw new IllegalArgumentException("mask");
   if(!sampled.getBoolean("wifi"))throw new IllegalStateException("请先连接 Wi-Fi");
@@ -150,6 +156,7 @@ final class Coordinator {
    if(verifyCountry)checkCountry(epoch,sampled,"after-wifi",plan.syncSim);
    long wifiHandle=state().getLong("networkId");
    if(temporaryDns)ensureDns(epoch,sampled,wifiHandle);
+   if(temporaryDns&&sampled.getBoolean("venusRepair"))repairRoaming(epoch,sampled,wifiHandle);
    for(int slot=0;slot<2;slot++)if((mask&(1<<slot))!=0){String k=Contract.k(slot,"");
     if(Contract.VENUS&&!verifyCountry&&sampled.getBoolean(k+"fixCountry",true)){
      checkSession(slot,epoch,sampled);
@@ -237,6 +244,26 @@ final class Coordinator {
   }
  }
  private void requireSms(int slot,SmsModel sms,Bundle sampled){String k=Contract.k(slot,"");boolean matches=sampled.getBoolean(k+"overwrite")?SmsActivation.matches(sms,sampled.getInt(k+"master",1),sampled.getInt(k+"home",0),sampled.getInt(k+"roaming",0)):sms.present&&NativeTools.smsKey(sms).equals(sampled.getString(k+"acceptedSms",""));if(!matches)throw new IllegalStateException("IMS 能力读回不一致，请查询状态");}
+ private boolean repairReady(long epoch,Bundle initial,long handle)throws Exception{
+  checkSession(0,epoch,initial);
+  Bundle b=state();
+  return b.getBoolean("venusRepair")&&b.getBoolean("venusIdle")&&b.getBoolean("s0.wfcUser")&&
+    !b.getBoolean("s0.wfcAvailable")&&!b.getBoolean("s0.imsRegistered")&&
+    b.getBoolean("airplane")&&b.getInt("s0.radio",-1)==0&&handle!=0&&b.getLong("networkId")==handle&&
+    activation(b,1,false)==VenusActivation.REOPEN;
+ }
+ private void repairRoaming(long epoch,Bundle initial,long handle)throws Exception{
+  if(!repairReady(epoch,initial,handle))return;
+  checkVenusOffline(epoch);
+  String iso=CountryPolicy.normalize(initial.getString("s0.simCountry",""));
+  if(!repairReady(epoch,initial,handle))return;
+  boolean changed=NativeTools.enableRoaming(context,iso);
+  ActivationTrace.write(context,0,"roaming verified changed="+changed);
+  if(!changed||!repairReady(epoch,initial,handle))return;
+  phase(0,"漫游开关已校验，正在刷新卡 1…");
+  NativeTools.refreshSlot(context,iso);
+  ActivationTrace.write(context,0,"slot 1 refresh acknowledged");
+ }
  private void ensureDns(long epoch,Bundle initial,long handle)throws Exception{
   checkSession(0,epoch,initial);
   if(handle==0||state().getLong("networkId")!=handle)throw new IllegalStateException("Wi-Fi 已切换，请重新确认");

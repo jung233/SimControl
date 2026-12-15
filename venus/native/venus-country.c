@@ -33,7 +33,8 @@
 static const char sip[] = "/nv/item_files/ims/ims_sip_config";
 static const char sip_second[] = "/nv/item_files/ims/ims_sip_config_Subscription01";
 static const char dir[] = "/data/adb/simcontrol-venus";
-enum { SIZE = 1024, ISO = 0x3e };
+enum { SIZE = 1024, ISO = 0x3e, ROAM = 13 };
+static const char service[] = EFS_SE_PATH_SLOT0;
 
 static int iso_pair(const uint8_t *s) {
     return s[0]>='A' && s[0]<='Z' && s[1]>='A' && s[1]<='Z';
@@ -220,18 +221,21 @@ static int backup(const uint8_t *data, int create, uint8_t *saved) {
     return ok && close_ok;
 }
 
-static int put_iso(diag_ctx_t *c, const uint8_t *iso) {
-    uint8_t body[8+sizeof sip] = {1}; // O_WRONLY
+static int put_field(diag_ctx_t *c, const uint8_t *record, int roaming) {
+    const char *path=roaming ? service : sip;
+    int32_t off=roaming ? ROAM : ISO, count=roaming ? 1 : 2;
+    uint8_t body[8+sizeof service+sizeof sip] = {1}; // O_WRONLY
     int32_t r[1024] = {0};
-    memcpy(body+8,sip,sizeof sip);
-    int n = send_efs_cmd(c,EFS2_DIAG_OPEN,body,sizeof body,(uint8_t *)r,sizeof r);
+    size_t path_len=strlen(path)+1;
+    memcpy(body+8,path,path_len);
+    int n = send_efs_cmd(c,EFS2_DIAG_OPEN,body,8+path_len,(uint8_t *)r,sizeof r);
     if (n<12 || r[1]<0 || r[2]) return 0;
-    int32_t fd = r[1], off = ISO;
+    int32_t fd = r[1];
     memcpy(body,&fd,4);
     memcpy(body+4,&off,4);
-    memcpy(body+8,iso,2);
-    n = send_efs_cmd(c,EFS2_DIAG_WRITE,body,10,(uint8_t *)r,sizeof r);
-    int ok = n>=20 && r[1]==fd && r[2]==ISO && r[3]==2 && !r[4];
+    memcpy(body+8,record+off,count);
+    n = send_efs_cmd(c,EFS2_DIAG_WRITE,body,8+count,(uint8_t *)r,sizeof r);
+    int ok = n>=20 && r[1]==fd && r[2]==off && r[3]==count && !r[4];
     n = send_efs_cmd(c,EFS2_DIAG_CLOSE,(uint8_t *)&fd,4,(uint8_t *)r,sizeof r);
     return ok && n>=8 && !r[1];
 }
@@ -241,15 +245,16 @@ static const char *display(const uint8_t *s) {
 }
 
 /* Keep the whole EFS mutation and its readback/rollback outside the short command deadline. */
-static int write_country(diag_ctx_t *c, const uint8_t *expected,
-                         const uint8_t *original, uint8_t *now) {
+static int write_field(diag_ctx_t *c, const uint8_t *expected,
+                       const uint8_t *original, uint8_t *now, int roaming) {
+    const char *path=roaming ? service : sip;
     sig_atomic_t was_critical = g_efs_write_critical;
     g_efs_write_critical = 1;
 
-    int write_ok = put_iso(c,expected+ISO);
+    int write_ok = put_field(c,expected,roaming);
     int sync_ok = efs_sync(c)==0;
     g_efs_write_critical = 1;
-    int read_ok = snapshot(c,now);
+    int read_ok = snapshot_file(c,path,now);
     if (write_ok && sync_ok && read_ok && !memcmp(expected,now,SIZE)) {
         g_efs_write_critical = was_critical;
         return 1;
@@ -257,10 +262,10 @@ static int write_country(diag_ctx_t *c, const uint8_t *expected,
 
     /* A failed acknowledgement or readback can still follow a partial EFS write. */
     g_efs_write_critical = 1;
-    int rollback_write_ok = put_iso(c,original+ISO);
+    int rollback_write_ok = put_field(c,original,roaming);
     int rollback_sync_ok = efs_sync(c)==0;
     g_efs_write_critical = 1;
-    int rollback_read_ok = snapshot(c,now);
+    int rollback_read_ok = snapshot_file(c,path,now);
     g_efs_write_critical = was_critical;
     if (rollback_write_ok && rollback_sync_ok && rollback_read_ok &&
         !memcmp(original,now,SIZE)) return 0;
@@ -283,10 +288,50 @@ static int operate(diag_ctx_t *c, int action, const char *target) {
     if (!supported(action==1 ? write_target : NULL,1,action==1)) return 12;
     memcpy(expected,orig,SIZE);
     memcpy(expected+ISO,goal,2);
-    int result = write_country(c,expected,orig,now);
+    int result = write_field(c,expected,orig,now,0);
     if (result < 0) return 15;
     if (!result) return 16;
     printf("country=%.2s changed=1 verified=1024\n",display(now+ISO));
+    return 0;
+}
+
+static int service_valid(const uint8_t *s) {
+    return s[8]==1 && (s[9]==1 || s[9]==2) && (s[ROAM]==1 || s[ROAM]==2);
+}
+
+static int roaming_backup(int d, const uint8_t *orig, int restore) {
+    const char *file="se0-OS2.0.3.0.UKBMIXM.bin";
+    if(!restore && create_backup_at(d,file,orig)<0)return 0;
+    int fd=VC_OPENAT(d,file,O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC,0);
+    if(fd<0)return 0;
+    uint8_t saved[SIZE]; struct stat st;
+    int ok=!fstat(fd,&st) && S_ISREG(st.st_mode) && st.st_uid==geteuid() &&
+           !(st.st_mode&077) && st.st_size==SIZE && read_exact_fd(fd,saved,SIZE) &&
+           service_valid(saved) && saved[ROAM]==2;
+    if(VC_CLOSE(fd) || !ok)return 0;
+    saved[ROAM]=orig[ROAM];
+    return !memcmp(saved,orig,SIZE);
+}
+
+static int roaming_field(diag_ctx_t *c,const char *target,int restore) {
+    uint8_t orig[SIZE],expected[SIZE],now[SIZE];
+    if(!snapshot_file(c,service,orig) || !service_valid(orig))return 10;
+    if(orig[ROAM]==(restore?2:1)){
+        printf("roaming=%u changed=0\n",orig[ROAM]);return 0;
+    }
+    int d=open(dir,O_DIRECTORY|O_RDONLY|O_CLOEXEC|O_NOFOLLOW);
+    if(d<0)return 12;
+    int backed=roaming_backup(d,orig,restore);
+    if(close(d) || !backed)return 12;
+    int offline=0;
+    if(qmi_read_cell_status(QMI_SUBS_PRIMARY,&offline) || !offline ||
+       !supported(target,1,SIM_SINGLE))return 17;
+    if(!snapshot_file(c,service,now) || memcmp(orig,now,SIZE))return 13;
+    memcpy(expected,orig,SIZE);
+    expected[ROAM]=restore ? 2 : 1;
+    int result=write_field(c,expected,orig,now,1);
+    if(result!=1)return result<0 ? 15 : 16;
+    printf("roaming=%u changed=1 verified=1024\n",now[ROAM]);
     return 0;
 }
 
@@ -298,13 +343,16 @@ int main(int argc,char **argv) {
         return qmi_query_cell_status(argv[1][3]=='0'?REFRESH_SLOT_0:REFRESH_SLOT_1)==0 ? 0 : 6;
     }
     int refresh = !strcmp(argv[1],"refresh0");
-    int action = refresh ? 4 : !strcmp(argv[1],"read") ? 0 : !strcmp(argv[1],"sync") ? 1 :
+    int restore_roam=!strcmp(argv[1],"restore-roaming0");
+    int roam=restore_roam || !strcmp(argv[1],"roaming0");
+    int action = roam ? 5 : refresh ? 4 : !strcmp(argv[1],"read") ? 0 : !strcmp(argv[1],"sync") ? 1 :
                  !strcmp(argv[1],"restore") ? 2 : !strcmp(argv[1],"read1") ? 3 : -1;
-    if (action<0 || argc!=((action==1 || refresh)?3:2)) return 2;
-    const char *target=(action==1 || refresh)?argv[2]:NULL;
+    int single=refresh || roam;
+    if (action<0 || argc!=((action==1 || single)?3:2)) return 2;
+    const char *target=(action==1 || single)?argv[2]:NULL;
     if(target && (strlen(target)!=2 || !iso_pair((const uint8_t *)target)))return 2;
-    if (!supported(target,action==1 || action==2 || refresh,
-                   refresh ? SIM_SINGLE : action==1 ? SIM_MATCH : SIM_IGNORE)) return 3;
+    if (!supported(target,action==1 || action==2 || single,
+                   single ? SIM_SINGLE : action==1 ? SIM_MATCH : SIM_IGNORE)) return 3;
     signal(SIGPIPE,SIG_IGN);
     umask(077);
     if (mkdir(dir,0700) && errno!=EEXIST) return 4;
@@ -316,7 +364,9 @@ int main(int argc,char **argv) {
     diag_ctx_t c;
     if (diag_open(&c,DIAG_BACKEND_DIAG_ROUTER,DIAG_MODE_AUTO)) return 5;
     int result;
-    if(refresh) {
+    if(roam) {
+        result=roaming_field(&c,target,restore_roam);
+    } else if(refresh) {
         uint8_t buf[SIZE];
         int match=snapshot(&c,buf) && field_valid(buf+ISO) && !memcmp(buf+ISO,target,2);
         diag_close(&c);

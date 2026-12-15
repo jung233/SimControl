@@ -13,7 +13,7 @@ import java.lang.reflect.Member;
 import de.robv.android.xposed.*;
 
 final class PhoneRuntime {
- static final String BUILD=Contract.VENUS?"venus-android14-v3.4-r2":"2026-11-13-sim13";
+ static final String BUILD=Contract.VENUS?"venus-android14-v3.4.2":"2026-11-13-sim13";
  private static int modemRadio(int slot){
   if(subscriptionId(slot)<0)return -1;
   Object ph=phone(slot);
@@ -102,6 +102,10 @@ final class PhoneRuntime {
   observeWifi();
   for(int s=0;s<2;s++){
    String k=Contract.k(s,"");SubscriptionInfo found=null;if(subs!=null)for(SubscriptionInfo i:subs)if(i.getSimSlotIndex()==s){if(found!=null)throw new IllegalStateException("重复卡槽映射");found=i;}
+   if(Contract.VENUS&&s==0){
+    b.putBoolean("venusApproved",approved(0));
+    b.putBoolean("venusIdle",tm.getCallState()==TelephonyManager.CALL_STATE_IDLE);
+   }
    b.putInt(k+"subId",found==null?-1:found.getSubscriptionId());if(found!=null||tm.getSimState(s)==TelephonyManager.SIM_STATE_ABSENT)b.putString(k+"identity",found==null?"":identity(found.getIccId(),before.getString("salt","")));b.putString(k+"simName",found==null?"未插卡":found.getDisplayName()==null||found.getDisplayName().toString().trim().isEmpty()?"SIM "+(s+1):found.getDisplayName().toString());b.putString(k+"operator",found==null?"未插卡":found.getCarrierName().toString());b.putString(k+"simCountry",found==null?"":CountryPolicy.select("",found.getCountryIso(),tm.createForSubscriptionId(found.getSubscriptionId()).getSimCountryIso()));b.putInt(k+"simState",tm.getSimState(s));
    Object p=phone(s);if(p==null)continue;int subId=found==null?-1:found.getSubscriptionId();if(!venus14())p.getClass().getMethod("setRadioPower",boolean.class,boolean.class,boolean.class,boolean.class);b.putBoolean(k+"data",venus14()?subId>=0&&(Boolean)telephonyCall("isUserDataEnabled",subId):(Boolean)XposedHelpers.callMethod(XposedHelpers.callMethod(p,"getDataEnabledSettings"),"isUserDataEnabled"));b.putString(k+"wwan",String.valueOf(XposedHelpers.callMethod(p,"getServiceState")));b.putInt(k+"radio",binderInt(213,s,true));PhoneStatus.collect(b,k,p,tm.createForSubscriptionId(subId),b.getInt(k+"radio",-1));b.putString(k+"localeCountry",rawLocaleCountry(p));
    try(PhoneCallScope.Token ignored=internal.enter()){b.putBoolean(k+"wfcUser",venus14()?subId>=0&&(Boolean)telephonyCall("isVoWiFiSettingEnabled",subId):(Boolean)XposedHelpers.callMethod(ims(s),"isWfcEnabledByUser"));}
@@ -225,8 +229,8 @@ final class PhoneRuntime {
    if(!disconnected)throw new IllegalStateException("未确认 Wi-Fi 已断开，请查询状态");
    end=leaseUntil[0]-1000;boolean connected=false;
    while(SystemClock.elapsedRealtime()<end){checkReconnect(cmd,slot,hal,imsPid);Bundle b=Contract.call(context,"snapshot",null);if(b.getBoolean("wifi")){
-    if(wifi.getConnectionInfo().getNetworkId()!=savedId)throw new IllegalStateException("Wi-Fi 已切换到其他网络");
-    if(b.getLong("networkId")!=oldNetwork){connected=true;break;}
+    if(WifiReconnectPolicy.reconnected(oldNetwork,b.getLong("networkId"),connectedWifi(),
+       savedId,wifi.getConnectionInfo().getNetworkId())){connected=true;break;}
    }Thread.sleep(250);}
    if(!connected)throw new IllegalStateException("Wi-Fi 重连超时");
    lease.putBoolean("connected",true);

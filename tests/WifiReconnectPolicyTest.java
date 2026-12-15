@@ -1,6 +1,12 @@
 package io.github.wificalling.simcontrol;
 public final class WifiReconnectPolicyTest {
  public static void main(String[] args){
+  assert !WifiReconnectPolicy.reconnected(10,10,11,3,-1);
+  assert !WifiReconnectPolicy.reconnected(10,11,11,3,-1);
+  assert !WifiReconnectPolicy.reconnected(10,11,12,3,3);
+  assert WifiReconnectPolicy.reconnected(10,11,11,3,3);
+  try {WifiReconnectPolicy.reconnected(10,11,11,3,4);throw new AssertionError();}
+  catch(IllegalStateException expected){}
   assert WifiReconnectPolicy.valid(1100,1000,26000,7,7,3052,3052,true,false);
   assert !WifiReconnectPolicy.valid(26000,1000,26000,7,7,3052,3052,true,false);
   assert !WifiReconnectPolicy.valid(1100,1000,26001,7,7,3052,3052,true,false);

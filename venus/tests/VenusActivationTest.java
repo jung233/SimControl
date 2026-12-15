@@ -24,5 +24,10 @@ public class VenusActivationTest {
         assert !VenusActivation.READ_ONLY.syncSim && !VenusActivation.READ_ONLY.temporaryDns;
         assert VenusActivation.SYNC.syncSim && !VenusActivation.SYNC.temporaryDns;
         assert !VenusActivation.sameSubscription(-1, -1, "", "");
+        for(int mask=0;mask<128;mask++){
+            boolean resume=VenusActivation.canResume((mask&1)!=0,(mask&2)!=0,(mask&4)!=0,
+                    (mask&8)!=0,(mask&16)!=0,(mask&32)!=0,(mask&64)!=0);
+            assert resume==(mask==63);
+        }
     }
 }

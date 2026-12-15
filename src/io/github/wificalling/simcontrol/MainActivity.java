@@ -86,6 +86,10 @@ public final class MainActivity extends Activity {
   if(Contract.VENUS&&slot==0){
    LinearLayout sim=card(body);title(sim,"卡 1 · 单卡触发");
    venusProgress=text(sim,venusSummary(),13,muted);
+   switchRow(sim,"重启或换卡后跟随当前 SIM 唤起",state.getBoolean("venusFollow"),
+      on->recoveryOption(on,state.getBoolean("venusRepair")));
+   switchRow(sim,"自动修复基带漫游通话",state.getBoolean("venusRepair"),
+      on->recoveryOption(state.getBoolean("venusFollow"),on));
    action(sim,"跟随 SIM 并重试","飞行模式下重启 Wi-Fi",()->venusAction("syncVenusSim","备份并同步卡 1 持久地区，关闭本卡蜂窝，短暂断开 Wi-Fi 后重新注册。"));
    action(sim,"使用当前地区重试","保留持久地区",()->venusAction("retryWifiOnly","关闭本卡蜂窝，短暂断开 Wi-Fi 后重新注册。"));
    action(sim,"跟随 SIM 并补全 DNS","适用于热点缺少 DNS",()->venusAction("syncVenusSimDns",SINGLE_SIM_NOTICE));
@@ -95,6 +99,18 @@ public final class MainActivity extends Activity {
   if(state.getInt(k+"subId",-1)<0)text(footer,"等待有效 SIM",13,muted);else if(state.getBoolean(k+"wfcUser")||state.getBoolean(k+"wfcAvailable")){button(footer,"关闭 VoWiFi",false,()->closeWfc(slot));button(footer,"应用方案并重新开启",true,()->begin(slot));}else button(footer,"开启 VoWiFi",true,()->begin(slot));
  }
  TextView venusProgress;
+ void recoveryOption(boolean follow,boolean repair){
+  Bundle request=new Bundle();request.putInt("subId",state.getInt("s0.subId",-1));
+  request.putBoolean("follow",follow);request.putBoolean("repair",repair);
+  Runnable save=()->{try{Contract.call(this,"venusRecovery",request);}catch(Exception e){toast(e.getMessage());}render();};
+  boolean adding=follow&&!state.getBoolean("venusFollow")||repair&&!state.getBoolean("venusRepair");
+  if(!adding){save.run();return;}
+  String notice=(follow?"重启或更换卡 1 的 SIM 后，按当前 SIM 的归属地自动应用单卡方案。手动关闭 Wi-Fi 通话可停止本次恢复。\n":"")+
+    (repair?"在单卡飞行模式且蜂窝脱网时，备份并修复基带漫游通话开关，按需热刷新卡 1。":"");
+  new AlertDialog.Builder(this).setTitle("确认自动恢复").setMessage(notice)
+    .setPositiveButton("确认",(d,w)->save.run()).setNegativeButton("取消",(d,w)->render())
+    .setOnCancelListener(d->render()).show();
+ }
  static final String SINGLE_SIM_NOTICE="卡 1 将关闭蜂窝搜索，开启漫游 Wi-Fi 通话并请求仅 Wi-Fi，备份并按当前 SIM 同步持久地区，再重连 Wi-Fi。热点缺少 DNS 时，本次连接使用 1.1.1.1 和 223.5.5.5。";
  String venusSummary(){return "SIM "+StatusViewModel.country(state.getString("s0.simCountry",""))+" · 持久地区 "+state.getString("s0.efsSnapshot","待查询")+" · IMS "+state.getString("s0.imsCountry","待查询")+"\n"+state.getString("s0.phase","等待操作");}
  void venusAction(String op,String message){

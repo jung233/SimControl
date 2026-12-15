@@ -24,6 +24,11 @@ final class VenusActivation {
         return fresh && imsState == 2 && !registered && !voice;
     }
 
+    static boolean canResume(boolean follow, boolean requested, boolean controlled,
+                             boolean single, boolean ready, boolean offline, boolean protectedNow) {
+        return follow && requested && controlled && single && ready && offline && !protectedNow;
+    }
+
     static boolean sameSubscription(int initial, int current, String identity, String live) {
         return initial >= 0 && initial == current && identity != null && !identity.isEmpty()
                 && identity.equals(live);
