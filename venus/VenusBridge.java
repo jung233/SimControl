@@ -72,6 +72,34 @@ public final class VenusBridge {
         return out;
     }
 
+    private void requireSingle(int id) throws Exception {
+        if (id < 0 || active(0) != id || active(1) >= 0 ||
+                (int)phone.call("getRadioPowerState",0,"com.android.shell",null) != 0)
+            throw new IllegalStateException("请确认卡 1 单卡且蜂窝已关闭");
+    }
+
+    private void wifiOnly(int id) throws Exception {
+        requireSingle(id);
+        if ((int)phone.call("getVoWiFiModeSetting",id) != 0)
+            phone.call("setVoWiFiModeSetting",id,0);
+        requireSingle(id);
+        if (!(boolean)phone.call("isVoWiFiRoamingSettingEnabled",id))
+            phone.call("setVoWiFiRoamingSettingEnabled",id,true);
+        requireSingle(id);
+        if ((int)phone.call("getVoWiFiRoamingModeSetting",id) != 0)
+            phone.call("setVoWiFiRoamingModeSetting",id,0);
+        for(int i=0;i<8;i++){
+            requireSingle(id);
+            if ((int)phone.call("getVoWiFiModeSetting",id)==0 &&
+                    (boolean)phone.call("isVoWiFiRoamingSettingEnabled",id)) {
+                System.out.println("wifi-only-ready="+id);
+                return;
+            }
+            Thread.sleep(250);
+        }
+        throw new IllegalStateException("等待系统应用 Wi-Fi 通话偏好超时");
+    }
+
     JSONObject run(String[] args) throws Exception {
         JSONObject result = new JSONObject();
         if (args.length != 0) {
@@ -118,7 +146,9 @@ public final class VenusBridge {
         try {
             if (!"venus".equals(Build.DEVICE) || Build.VERSION.SDK_INT != 34)
                 throw new IllegalStateException("适用机型：小米 11 · Android 14");
-            System.out.println(new VenusBridge().run(args));
+            VenusBridge bridge=new VenusBridge();
+            if(args.length==2&&"wifi-only".equals(args[0]))bridge.wifiOnly(Integer.parseInt(args[1]));
+            else System.out.println(bridge.run(args));
         } catch (Throwable e) {
             System.out.println(new JSONObject().put("error", cause(e)));
         }

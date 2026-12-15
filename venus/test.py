@@ -14,7 +14,7 @@ def main():
     classes = ('CountryPolicy CallRepairPolicy CountrySnapshot SmsModel Policy IpAddress '
                'RecoveryState IconPolicy CellStatus StatusComparison SmsActivation '
                'ImsServiceStatus ReportedProcess WifiReconnectPolicy NetworkSwitchState '
-               'PhoneCallScope ImsMethods').split()
+               'PhoneCallScope ImsMethods VenusActivation').split()
     tests = sorted((root / 'tests').glob('*Test.java')) + sorted((root / 'venus/tests').glob('*Test.java'))
     with tempfile.TemporaryDirectory() as out:
         subprocess.run([jdk / 'javac', '--release', '8', '-encoding', 'UTF-8', '-d', out,

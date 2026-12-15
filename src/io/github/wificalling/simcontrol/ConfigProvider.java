@@ -21,8 +21,8 @@ public final class ConfigProvider extends ContentProvider {
         out.println("phoneLive="+StatusViewModel.live(current));
         for(int s=0;s<2;s++){
             String k=Contract.k(s,"");
-            out.println(k+"simBound="+!current.getString(k+"identity","").isEmpty());
-            for(String field:Arrays.asList("subId","simCountry","radio","wfcUser","wfcAvailable","imsRegistered",
+            out.println(k+"simBound="+Contract.bound(current,s));
+            for(String field:Arrays.asList("subId","simState","simCountry","radio","wfcUser","wfcAvailable","imsRegistered",
                     "imsSender","imsHalEpoch","networkImsKnown","networkImsState","networkImsRat",
                     "imsSms","imsVoice","imsCountry","netCountryActual","phase","efsSnapshot","efsError",
                     "networkImsError","cell","wfc","intent","paused","nasState"))
@@ -110,7 +110,7 @@ public final class ConfigProvider extends ContentProvider {
             return reply;
         }
         if(Contract.VENUS&&(self()||Binder.getCallingUid()==0)&&
-                Arrays.asList("retryWifiOnly","syncVenusSim","syncVenusSimDns","restoreVenus").contains(method)){
+                Arrays.asList("reopenVenus","retryWifiOnly","syncVenusSim","syncVenusSimDns","restoreVenus").contains(method)){
             if(!Coordinator.busy.compareAndSet(false,true))throw new IllegalStateException("当前任务执行中");
             boolean queued=false;
             try{
@@ -130,6 +130,8 @@ public final class ConfigProvider extends ContentProvider {
                         throw new IllegalStateException("等待卡 1 的 SIM 归属地区");
                     if(self() && (raw==null || !now.getString("s0.identity","").equals(raw.getString("identity"))))
                         throw new IllegalStateException("SIM 已变化，请重新确认");
+                    if(method.equals("reopenVenus")&&Coordinator.activation(now,1,false)!=VenusActivation.REOPEN)
+                        throw new IllegalStateException("等待卡 1 就绪、卡 2 空槽及适配固件");
                     cancel();
                     commit(prefs.edit().putBoolean("s0.intent",true).putBoolean("s0.paused",false));
                 }
@@ -138,6 +140,7 @@ public final class ConfigProvider extends ContentProvider {
                     Coordinator ctl=new Coordinator(getContext(),ignored->{});
                     try{
                         if(restore)ctl.restoreVenus(ticket);
+                        else if(method.equals("reopenVenus"))ctl.prepareBatch(1,ticket,false);
                         else ctl.venusAttempt(ticket,force,dns);
                     }catch(Exception e){ctl.phase(0,"卡 1 操作结束 · "+e.getMessage());}
                     finally{Coordinator.busy.set(false);changed();}
@@ -309,6 +312,14 @@ public final class ConfigProvider extends ContentProvider {
                 if(role.equals("ui")&&!k.equals("uiPid"))throw new IllegalArgumentException();
                 if(k.matches("s[01]\\.identity")&&!state.getString(k,prefs.getString(k+"lastIdentity","")).equals(b.getString(k,""))){
                     int s=k.charAt(1)-'0';String prefix=Contract.k(s,"");String identity=b.getString(k,"");epoch++;clearIntent(e,s);edited=true;
+                    if(Contract.VENUS){
+                        state.remove("dnsUntil");state.remove("wifiReconnectUntil");
+                        state.putString(prefix+"phase",identity.isEmpty()?"等待 SIM 插入":"请确认当前 SIM 并开启 Wi-Fi 通话");
+                        for(String field:Arrays.asList("networkImsKnown","networkImsState","networkImsRat",
+                             "networkImsTime","networkImsElapsed","networkImsIdentity","networkImsError",
+                             "networkImsRows","networkImsDetails","imsCountry"))state.remove(prefix+field);
+                        e.remove(prefix+"nasState");
+                    }
                     for(String key:Arrays.asList("fixCountry","country","acceptedCountry","overwrite","master","home","roaming","keepSms","acceptedSms","confirmedIdentity")){
                         Object v=prefs.getAll().get("profile."+identity+"."+key);if(v!=null)put(e,prefix+key,v);else e.remove(prefix+key);
                     }

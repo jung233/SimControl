@@ -56,6 +56,8 @@ public final class MainActivity extends Activity {
   }
   for(int s=0;s<2;s++){final int selected=s;String k=Contract.k(s,"");LinearLayout c=card(body);simTitles[s]=title(c,"卡 "+(s+1)+" · "+state.getString(k+"simName","等待电话服务"));live[s]=text(c,homeState(s),13,accent);
   if(Contract.VENUS&&StatusViewModel.live(state)&&state.getInt(k+"subId",-1)<0)continue;
+   if(Contract.VENUS&&draft.getBoolean(k+"wfc")&&!state.getBoolean(k+"intent"))
+    action(c,Contract.bound(state,s)?"重新开启 Wi-Fi 通话":"确认当前 SIM 并开启",StatusViewModel.country(state.getString(k+"simCountry","")),()->begin(selected));
    switchRow(c,"蜂窝搜索",draft.getBoolean(k+"cell",s==0),on->{draft(selected,"cell",on);render();});switchRow(c,"Wi-Fi 通话",draft.getBoolean(k+"wfc",s==1),on->{draft(selected,"wfc",on);render();});
    action(c,"VoWiFi 设置",StatusViewModel.countryPlan(profile(s),s),()->{tab=1;setSlot(selected);});AttributionSheets.homeRow(this,c,selected);}
   if(state.getBoolean("hasDraft")||state.getBoolean("override")||!state.getBoolean("enabled")){button(footer,state.getBoolean("override")?"恢复已保存方案":"应用更改",true,()->begin(-1));if(state.getBoolean("hasDraft"))button(footer,"撤销更改",false,()->{state=Contract.call(this,"discardDraft",null);render();});}
@@ -68,15 +70,19 @@ public final class MainActivity extends Activity {
    venusProgress=text(sim,venusSummary(),13,muted);
    action(sim,"跟随 SIM 并重试","飞行模式下重启 Wi-Fi",()->venusAction("syncVenusSim","备份并同步卡 1 持久地区，关闭本卡蜂窝，短暂断开 Wi-Fi 后重新注册。"));
    action(sim,"使用当前地区重试","保留持久地区",()->venusAction("retryWifiOnly","关闭本卡蜂窝，短暂断开 Wi-Fi 后重新注册。"));
-   action(sim,"跟随 SIM 并补全 DNS","适用于热点缺少 DNS",()->venusAction("syncVenusSimDns","备份并同步卡 1 持久地区，关闭蜂窝，重启 Wi-Fi。若热点缺少 DNS，本次连接将使用 1.1.1.1 和 223.5.5.5，重新连接后恢复。"));
+   action(sim,"跟随 SIM 并补全 DNS","适用于热点缺少 DNS",()->venusAction("syncVenusSimDns",SINGLE_SIM_NOTICE));
    action(sim,"恢复地区","从本机原始备份恢复",()->venusAction("restoreVenus","恢复卡 1 首次备份中的持久地区。"));
   }
   if(state.getBoolean("hasDraft"))text(body,"有未应用的网络或保护配置",12,accent);
   if(state.getInt(k+"subId",-1)<0)text(footer,"等待有效 SIM",13,muted);else if(state.getBoolean(k+"wfcUser")||state.getBoolean(k+"wfcAvailable")){button(footer,"关闭 VoWiFi",false,()->closeWfc(slot));button(footer,"应用方案并重新开启",true,()->begin(slot));}else button(footer,"开启 VoWiFi",true,()->begin(slot));
  }
  TextView venusProgress;
+ static final String SINGLE_SIM_NOTICE="卡 1 将关闭蜂窝搜索，开启漫游 Wi-Fi 通话并请求仅 Wi-Fi，备份并按当前 SIM 同步持久地区，再重连 Wi-Fi。热点缺少 DNS 时，本次连接使用 1.1.1.1 和 223.5.5.5。";
  String venusSummary(){return "SIM "+StatusViewModel.country(state.getString("s0.simCountry",""))+" · 持久地区 "+state.getString("s0.efsSnapshot","待查询")+" · IMS "+state.getString("s0.imsCountry","待查询")+"\n"+state.getString("s0.phase","等待操作");}
  void venusAction(String op,String message){
+  if(!op.equals("restoreVenus")&&(!Contract.bound(state,0)||state.getBoolean("hasDraft"))){
+   begin(0);return;
+  }
   Bundle request=new Bundle();request.putString("identity",state.getString("s0.identity",""));
   new AlertDialog.Builder(this).setTitle("卡 1 · "+StatusViewModel.country(state.getString("s0.simCountry",""))).setMessage(message)
    .setNegativeButton("取消",null).setPositiveButton("执行",(d,w)->{
@@ -135,13 +141,20 @@ public final class MainActivity extends Activity {
   final boolean all=apply;final int targets=mask;boolean cached=true;for(int s=0;s<2;s++)if((mask&(1<<s))!=0&&(!state.containsKey(Contract.k(s,"countrySnapshot"))||!state.containsKey(Contract.k(s,"smsKeySnapshot"))))cached=false;
   if(Contract.VENUS){
    if(!StatusViewModel.live(state)){toast("等待电话服务连接");return;}
-   for(int s=0;s<2;s++)if((mask&(1<<s))!=0&&state.getInt(Contract.k(s,"subId"),-1)<0){toast("卡 "+(s+1)+" 暂无活动订阅");return;}
+   for(int s=0;s<2;s++)if((mask&(1<<s))!=0){
+    String k=Contract.k(s,"");
+    if(state.getInt(k+"subId",-1)<0||state.getString(k+"identity","").isEmpty()||
+       CountryPolicy.normalize(state.getString(k+"simCountry","")).isEmpty()){
+     toast("等待卡 "+(s+1)+" 的 SIM 和归属地区就绪");return;
+    }
+   }
    confirm(targets,all);return;
   }
   if(cached)confirm(targets,all);else job(()->coordinator.query(),()->confirm(targets,all));
  }
  void confirm(int mask,boolean all){state=Contract.call(this,"snapshot",null);final Bundle captured=new Bundle(state);final Bundle proposed=ui();LinearLayout content=sheet(all?"应用方案并开启":"确认开启 VoWiFi");if(all)for(int s=0;s<2;s++)kv(content,"卡 "+(s+1), (proposed.getBoolean(Contract.k(s,"cell"))?"允许蜂窝":"关闭蜂窝")+" / "+(proposed.getBoolean(Contract.k(s,"wfc"))?"允许 VoWiFi":"关闭 VoWiFi"));
   final Bundle[] choices=new Bundle[2];for(int s=0;s<2;s++)if((mask&(1<<s))!=0){final int selected=s;String k=Contract.k(s,"");Bundle p=profile(s);choices[s]=p;LinearLayout c=card(content);title(c,"卡 "+(s+1)+" · "+state.getString(k+"simName",""));kv(c,"国家码",StatusViewModel.countryPlan(p,s));kv(c,"最近实际",state.getString(k+"countryRaw","").isEmpty()?state.getString(k+"countrySnapshot","未读取"):state.getString(k+"countryRaw"));kv(c,"IMS",StatusViewModel.imsPlan(p,s));kv(c,"保护",StatusViewModel.protection(proposed,s));kv(c,"恢复",StatusViewModel.recovery(proposed,s));text(c,"上次查询："+StatusViewModel.stamp(state.getLong(k+"snapshotTime")),12,muted);action(c,"修改国家码 / IMS 方案","",()->{dismiss();tab=1;setSlot(selected);});}
+  if(Coordinator.activation(captured,mask,false)==VenusActivation.REOPEN)text(content,SINGLE_SIM_NOTICE,13,accent);
   button(content,"刷新实际状态",false,()->{dismiss();job(()->coordinator.query(),()->confirm(mask,all));});button(content,"确认并开启",true,()->{dismiss();job(()->{
    Bundle current=coordinator.state();if(current.getLong("epoch")!=captured.getLong("epoch")||current.getLong("editRevision")!=captured.getLong("editRevision"))throw new IllegalStateException("网络或配置已变化，请重新确认");
    Bundle[] requests=new Bundle[2];for(int s=0;s<2;s++)if(choices[s]!=null){String k=Contract.k(s,"");if(!captured.getString(k+"identity","").equals(current.getString(k+"identity","")))throw new IllegalStateException("SIM 已变化，请重新确认");Bundle p=choices[s],q=new Bundle();q.putInt("slot",s);q.putString("identity",captured.getString(k+"identity",""));for(String field:new String[]{"fixCountry","country","overwrite","master","home","roaming"})if(p.containsKey(k+field))ConfigProvider.put(q,field,p.get(k+field));q.putBoolean("fixCountry",p.getBoolean(k+"fixCountry",true));q.putBoolean("overwrite",p.getBoolean(k+"overwrite",false));q.putInt("master",p.getInt(k+"master",p.getInt(k+"snapshotMaster",1)));q.putInt("home",p.getInt(k+"home",p.getInt(k+"snapshotHome",5)));q.putInt("roaming",p.getInt(k+"roaming",p.getInt(k+"snapshotRoaming",5)));

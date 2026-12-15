@@ -12,7 +12,7 @@ if not sys.stdout.isatty():
 package = 'io.github.wificalling.simcontrol.venus'
 parser = argparse.ArgumentParser()
 parser.add_argument('--serial')
-actions = {'retry':'retryWifiOnly', 'sim':'syncVenusSim', 'sim-dns':'syncVenusSimDns',
+actions = {'reopen':'reopenVenus', 'retry':'retryWifiOnly', 'sim':'syncVenusSim', 'sim-dns':'syncVenusSimDns',
            'restore':'restoreVenus', 'status':'refreshStatus'}
 parser.add_argument('--venus', choices=actions, help='卡 1 单卡触发、恢复与查询')
 parser.add_argument('--slot', type=int, choices=(1, 2))
