@@ -148,17 +148,8 @@ final class Coordinator {
    request.putBoolean("temporaryDns",temporaryDns);
    phase(owner,Contract.VENUS?"同卡蜂窝已关闭，正在重连当前 Wi-Fi…":"配置已核验，正在重连当前 Wi-Fi…");Rpc.request(context,"phone","wifiReconnect",owner,request,epoch);
    if(verifyCountry)checkCountry(epoch,sampled,"after-wifi",plan.syncSim);
-   if(temporaryDns){
-    checkSession(0,epoch,sampled);
-    String cmd="CLASSPATH="+NativeTools.quote(context.getApplicationInfo().sourceDir+
-       ":/apex/com.android.tethering/javalib/service-connectivity.jar")+
-       " app_process /system/bin io.github.wificalling.simcontrol.venus.VenusDns test";
-    NativeTools.Output dns=NativeTools.shell(cmd);
-    ActivationTrace.write(context,0,"DNS result="+dns.code+" "+dns.text.trim());
-    checkSession(0,epoch,sampled);
-    if(dns.code==0)phase(0,"已解析 SIM 运营商网关，等待注册…");
-    else phase(0,"保留当前网络 DNS，继续检查注册…");
-   }
+   long wifiHandle=state().getLong("networkId");
+   if(temporaryDns)ensureDns(epoch,sampled,wifiHandle);
    for(int slot=0;slot<2;slot++)if((mask&(1<<slot))!=0){String k=Contract.k(slot,"");
     if(Contract.VENUS&&!verifyCountry&&sampled.getBoolean(k+"fixCountry",true)){
      checkSession(slot,epoch,sampled);
@@ -172,8 +163,31 @@ final class Coordinator {
     }
     phase(slot,"Wi-Fi 已重连，等待 VoWiFi 恢复…");boolean ready=false;long end=SystemClock.elapsedRealtime()+45000;
     long followup=end-30000;
+    boolean retried=false;
     while(SystemClock.elapsedRealtime()<end){checkSession(slot,epoch,sampled);Bundle current=state();
-     if(verifyCountry&&SystemClock.elapsedRealtime()>=followup){checkCountry(epoch,sampled,"wait-15s",plan.syncSim);followup=Long.MAX_VALUE;}
+     if(verifyCountry&&SystemClock.elapsedRealtime()>=followup){
+      checkCountry(epoch,sampled,"wait-15s",plan.syncSim);followup=Long.MAX_VALUE;
+      if(temporaryDns&&!current.getBoolean(k+"imsRegistered")&&!current.getBoolean(k+"wfcAvailable")){
+       ensureDns(epoch,sampled,wifiHandle);
+       current=state();
+       if(!current.getBoolean(k+"imsRegistered")&&!current.getBoolean(k+"wfcAvailable")){
+        phase(slot,"Wi-Fi 已稳定，正在重新请求 IMS 注册…");
+        wfc(slot,false,epoch);
+        long until=SystemClock.elapsedRealtime()+6000;
+        while(state().getBoolean(k+"wfcUser")){
+         checkSession(slot,epoch,sampled);
+         if(SystemClock.elapsedRealtime()>=until)throw new IllegalStateException("等待 Wi-Fi 通话关闭超时");
+         Thread.sleep(250);
+        }
+        checkSession(slot,epoch,sampled);
+        if(state().getLong("networkId")!=wifiHandle)throw new IllegalStateException("Wi-Fi 已切换，请重新确认");
+        checkVenusOffline(epoch);
+        wfc(slot,true,epoch);
+        sendCountry(slot,sampled.getString(k+"identity",""),targets[slot],epoch);
+        retried=true;
+       }
+      }
+     }
      if(current.getBoolean(k+"wfcAvailable")||Contract.VENUS&&!current.containsKey(k+"networkImsTime")){
       Bundle query=new Bundle();query.putString("identity",sampled.getString(k+"identity",""));
       try{Rpc.request(context,"ims","networkStatus",slot,query,epoch);current=state();ready=StatusViewModel.networkImsFresh(current,slot)&&current.getInt(k+"networkImsState",-1)==1&&current.getInt(k+"networkImsRat",-1)==18;}catch(Exception transientState){checkSession(slot,epoch,sampled);}
@@ -187,6 +201,7 @@ final class Coordinator {
      if(!"已脱网".equals(nas))throw new IllegalStateException("基带驻网核验结果为 "+nas);
     }
     if(verifyCountry)checkCountry(epoch,sampled,"registration-check",plan.syncSim);
+    if(retried)ActivationTrace.write(context,slot,"stable Wi-Fi retry registered="+ready);
     if(!ready&&Contract.VENUS&&state().getBoolean(k+"wfcUser")&&state().getInt(k+"radio",-1)==0){
      checkSession(slot,epoch,sampled);
      QueryStore.query(context,this,progress);
@@ -228,6 +243,19 @@ final class Coordinator {
   }
  }
  private void requireSms(int slot,SmsModel sms,Bundle sampled){String k=Contract.k(slot,"");boolean matches=sampled.getBoolean(k+"overwrite")?SmsActivation.matches(sms,sampled.getInt(k+"master",1),sampled.getInt(k+"home",0),sampled.getInt(k+"roaming",0)):sms.present&&NativeTools.smsKey(sms).equals(sampled.getString(k+"acceptedSms",""));if(!matches)throw new IllegalStateException("IMS 能力读回不一致，请查询状态");}
+ private void ensureDns(long epoch,Bundle initial,long handle)throws Exception{
+  checkSession(0,epoch,initial);
+  if(handle==0||state().getLong("networkId")!=handle)throw new IllegalStateException("Wi-Fi 已切换，请重新确认");
+  String cmd="CLASSPATH="+NativeTools.quote(context.getApplicationInfo().sourceDir+
+     ":/apex/com.android.tethering/javalib/service-connectivity.jar")+
+     " app_process /system/bin io.github.wificalling.simcontrol.venus.VenusDns test "+handle;
+  NativeTools.Output dns=NativeTools.shell(cmd);
+  ActivationTrace.write(context,0,"DNS result="+dns.code+" "+dns.text.trim());
+  checkSession(0,epoch,initial);
+  if(state().getLong("networkId")!=handle)throw new IllegalStateException("Wi-Fi 已切换，请重新确认");
+  if(dns.code==0)phase(0,"已解析 SIM 运营商网关，等待注册…");
+  else phase(0,"保留当前网络 DNS，继续检查注册…");
+ }
  private void applyWifiPreferences(long epoch,Bundle initial)throws Exception{
   checkSession(0,epoch,initial);
   int sub=initial.getInt("s0.subId",-1);

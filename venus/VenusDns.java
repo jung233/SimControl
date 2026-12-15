@@ -14,7 +14,8 @@ public final class VenusDns {
         try{run(args);}catch(Throwable e){while(e.getCause()!=null)e=e.getCause();System.err.println(e);System.exit(1);}
     }
     private static void run(String[] args)throws Exception{
-        if(!"venus".equals(Build.DEVICE)||Build.VERSION.SDK_INT!=34||args.length!=1)throw new IllegalArgumentException();
+        if(!"venus".equals(Build.DEVICE)||Build.VERSION.SDK_INT!=34||args.length!=2||!"test".equals(args[0]))throw new IllegalArgumentException();
+        long handle=Long.parseLong(args[1]);
         String cm="android.net.IConnectivityManager";
         Object conn=binder("connectivity",cm);
         Network net=null;
@@ -22,6 +23,7 @@ public final class VenusDns {
         java.lang.reflect.Method getLinkProperties=Class.forName(cm).getMethod("getLinkProperties",Network.class);
         Network[] networks=(Network[])Class.forName(cm).getMethod("getAllNetworks").invoke(conn);
         for(Network candidate:networks){
+            if(candidate.getNetworkHandle()!=handle)continue;
             LinkProperties candidateProperties=(LinkProperties)getLinkProperties.invoke(conn,candidate);
             if(candidateProperties!=null&&"wlan0".equals(candidateProperties.getInterfaceName())){
                 net=candidate;
@@ -35,7 +37,6 @@ public final class VenusDns {
         try { id=(Integer)Network.class.getMethod("getNetId").invoke(net); }
         catch (NoSuchMethodException missing) { id=Network.class.getField("netId").getInt(net); }
         if(id<=0)throw new IllegalStateException("Wi-Fi 网络编号无效");
-        if(!args[0].equals("test"))throw new IllegalArgumentException();
         Class<?> type=Class.forName("android.net.connectivity.android.net.ResolverParamsParcel");
         Object p=type.newInstance();
         type.getField("netId").setInt(p,id);

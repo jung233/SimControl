@@ -15,7 +15,25 @@ public final class MainActivity extends Activity {
  final TextView[] live=new TextView[2],simTitles=new TextView[2];final java.util.HashSet<String> expanded=new java.util.HashSet<>();final ArrayList<Button> controls=new ArrayList<>();
  final Handler handler=new Handler(Looper.getMainLooper());Coordinator coordinator;Dialog activeDialog;boolean working;String message="";String lastRender="";
  interface Job{void run()throws Exception;}
- final Runnable ticker=new Runnable(){public void run(){try{state=Contract.call(MainActivity.this,"snapshot",null);updateLive();if(tab==2&&activeDialog==null&&!working){String key=statusKey();if(!key.equals(lastRender)){int y=scroll.getScrollY();render();scroll.post(()->scroll.scrollTo(0,y));}}}catch(Exception ignored){}handler.postDelayed(this,2000);}};
+ String lastControls="";
+ String controlsKey(){
+  StringBuilder key=new StringBuilder();
+  for(int s=0;s<2;s++){
+   String k=Contract.k(s,"");
+   for(String field:new String[]{"subId","identity","simCountry","intent","wfcUser","wfcAvailable"})
+    key.append(state.get(k+field)).append('|');
+  }
+  return key.toString();
+ }
+ final Runnable ticker=new Runnable(){public void run(){
+  try{
+   state=Contract.call(MainActivity.this,"snapshot",null);updateLive();
+   if(activeDialog==null&&!working&&(tab==2?!statusKey().equals(lastRender):Contract.VENUS&&!controlsKey().equals(lastControls))){
+    int y=scroll.getScrollY();render();scroll.post(()->scroll.scrollTo(0,y));
+   }
+  }catch(Exception ignored){}
+  handler.postDelayed(this,2000);
+ }};
  @Override public void onCreate(Bundle saved){super.onCreate(saved);if(saved!=null){tab=saved.getInt("tab");slot=saved.getInt("slot",1);filter=saved.getInt("filter");}else slot=getPreferences(0).getInt("slot",Contract.VENUS?0:1);colors();coordinator=new Coordinator(this,t->runOnUiThread(()->{message=t;updateMessage();}));render();if(!Contract.VENUS&&!state.getBoolean("migrated"))job(()->Migration.run(this),null);}
  @Override protected void onResume(){super.onResume();handler.post(ticker);}
  @Override protected void onPause(){handler.removeCallbacks(ticker);super.onPause();}
@@ -45,7 +63,7 @@ public final class MainActivity extends Activity {
   LinearLayout head=row();head.setPadding(dp(22),dp(18),dp(18),dp(10));LinearLayout labels=column();title(labels,tab==0?"双卡控制":tab==1?"Wi-Fi 通话":"当前状态").setTextSize(25);subtitle=text(labels,tab==0?(state.getBoolean("override")?"普通飞行模式":state.getBoolean("enabled")?"自定义双卡方案":"等待应用方案"):tab==1?"国家码、IMS 与保护策略":"解析结果与已应用设置比对",12,muted);head.addView(labels,new LinearLayout.LayoutParams(0,-2,1));Button query=new Button(this);query.setText(tab==2?"刷新":"查询");query.setTextColor(accent);query.setBackground(shape(soft,12));query.setOnClickListener(v->query());query.setEnabled(!working);head.addView(query,new LinearLayout.LayoutParams(dp(70),dp(48)));root.addView(head);
   notice=new TextView(this);notice.setTextSize(12);notice.setTextColor(accent);notice.setPadding(dp(22),dp(7),dp(22),dp(7));root.addView(notice);updateMessage();
   scroll=new ScrollView(this);scroll.setFillViewport(true);body=column();body.setPadding(dp(18),0,dp(18),dp(16));scroll.addView(body);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));footer=column();footer.setPadding(dp(18),0,dp(18),dp(8));
-  if(tab==0)home();else if(tab==1)wfc();else status();root.addView(footer);
+  if(tab==0)home();else if(tab==1)wfc();else status();root.addView(footer);lastControls=controlsKey();
   LinearLayout nav=row();nav.setPadding(dp(10),dp(5),dp(10),dp(9));nav.setBackgroundColor(cardColor);String[] names={"首页","VoWiFi","状态"};for(int i=0;i<3;i++){final int index=i;Button b=new Button(this);b.setText(names[i]);b.setAllCaps(false);b.setTextColor(tab==i?accent:muted);b.setTextSize(13);b.setPadding(dp(4),0,dp(4),0);b.setBackground(shape(tab==i?soft:cardColor,12));nav.addView(b,new LinearLayout.LayoutParams(0,dp(52),1));b.setOnClickListener(v->{tab=index;render();});}root.addView(nav);lastRender=statusKey();
  }
  void home(){Bundle draft=ui();text(body,state.getBoolean("wifi")?"Wi-Fi · "+state.getString("ssid","已连接"):"Wi-Fi 未连接",13,muted);
