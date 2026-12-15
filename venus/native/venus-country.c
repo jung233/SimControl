@@ -43,9 +43,10 @@ static int field_valid(const uint8_t *s) {
     return (iso_pair(s) || (!s[0] && !s[1])) && !memcmp(s+2,(uint8_t[8]){0},8);
 }
 
+enum { SIM_IGNORE, SIM_MATCH, SIM_SINGLE };
 static int supported(const char *target, int require_airplane, int require_sim_match) {
     const char *airplane = require_airplane ? "1" : "0";
-    const char *sim_match = require_sim_match ? "1" : "0";
+    const char *sim_match = require_sim_match==SIM_SINGLE ? "2" : require_sim_match ? "1" : "0";
     pid_t p = fork();
     if (p < 0) return 0;
     if (!p) {
@@ -55,6 +56,7 @@ static int supported(const char *target, int require_airplane, int require_sim_m
             "[ \"$(sha256sum /vendor/firmware_mnt/image/modem.mdt | cut -d' ' -f1)\" = "
             "5e5f7e02db335b80bac820c4a6c436daea8b17b53460f7b639a713f5fa458de9 ] && "
             "{ [ \"$1\" = 0 ] || [ \"$(settings get global airplane_mode_on)\" = 1 ]; } && "
+            "{ [ \"$2\" != 2 ] || [ \"$(getprop gsm.sim.state)\" = LOADED,ABSENT ]; } && "
             "{ [ \"$2\" = 0 ] || { [ \"$(getprop gsm.sim.state | cut -d, -f1)\" = LOADED ] && "
             "[ \"$(getprop gsm.sim.operator.iso-country | cut -d, -f1 | tr a-z A-Z)\" = \"$0\" ]; }; }",
             target ? target : "", airplane, sim_match, (char *)NULL);
@@ -295,12 +297,14 @@ int main(int argc,char **argv) {
         set_cmd_timeout_sec(5);
         return qmi_query_cell_status(argv[1][3]=='0'?REFRESH_SLOT_0:REFRESH_SLOT_1)==0 ? 0 : 6;
     }
-    int action = !strcmp(argv[1],"read") ? 0 : !strcmp(argv[1],"sync") ? 1 :
+    int refresh = !strcmp(argv[1],"refresh0");
+    int action = refresh ? 4 : !strcmp(argv[1],"read") ? 0 : !strcmp(argv[1],"sync") ? 1 :
                  !strcmp(argv[1],"restore") ? 2 : !strcmp(argv[1],"read1") ? 3 : -1;
-    if (action<0 || argc!=(action==1?3:2)) return 2;
-    const char *target=action==1?argv[2]:NULL;
+    if (action<0 || argc!=((action==1 || refresh)?3:2)) return 2;
+    const char *target=(action==1 || refresh)?argv[2]:NULL;
     if(target && (strlen(target)!=2 || !iso_pair((const uint8_t *)target)))return 2;
-    if (!supported(action==1 ? target : NULL,action==1 || action==2,action==1)) return 3;
+    if (!supported(target,action==1 || action==2 || refresh,
+                   refresh ? SIM_SINGLE : action==1 ? SIM_MATCH : SIM_IGNORE)) return 3;
     signal(SIGPIPE,SIG_IGN);
     umask(077);
     if (mkdir(dir,0700) && errno!=EEXIST) return 4;
@@ -312,7 +316,19 @@ int main(int argc,char **argv) {
     diag_ctx_t c;
     if (diag_open(&c,DIAG_BACKEND_DIAG_ROUTER,DIAG_MODE_AUTO)) return 5;
     int result;
-    if(action==3) {
+    if(refresh) {
+        uint8_t buf[SIZE];
+        int match=snapshot(&c,buf) && field_valid(buf+ISO) && !memcmp(buf+ISO,target,2);
+        diag_close(&c);
+        int offline=0;
+        set_cmd_timeout_sec(35);
+        if (!match || qmi_read_cell_status(QMI_SUBS_PRIMARY,&offline) || !offline ||
+            !supported(target,1,SIM_SINGLE)) result=17;
+        else result=qmi_trigger_modem_efs_refresh(REFRESH_SLOT_0,MCFG_TYPE_SW,
+                                                  MCFG_ACTIVATION_REFRESH_ONLY)==0 ? 0 : 18;
+        close(lock);
+        return result;
+    } else if(action==3) {
         uint8_t buf[SIZE];
         result=snapshot_file(&c,sip_second,buf) && field_valid(buf+ISO) ? 0 : 10;
         if(!result)printf("country=%.2s changed=0\n",display(buf+ISO));

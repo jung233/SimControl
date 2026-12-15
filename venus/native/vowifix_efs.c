@@ -3491,7 +3491,9 @@ static int qmi_send_and_recv_msg(int fd, const struct sockaddr_qrtr_uapi *dst,
 }
 
 /* 纯只读查询单卡槽 QMI_NAS (0x03) 绑定、系统选择偏好与当前驻网状态 */
-static int qmi_query_single_sub_cell_status(uint32_t subs_id) {
+/* SimControl, 2026-12-15: expose a bound, offline NAS result to the single-slot refresh guard. */
+static int qmi_read_cell_status(uint32_t subs_id, int *offline) {
+    if (offline) *offline = 0;
     int fd = socket(AF_QIPCRTR, SOCK_DGRAM, 0);
     if (fd < 0) {
         fprintf(stderr, "socket(AF_QIPCRTR) failed: %s\n", strerror(errno));
@@ -3579,6 +3581,7 @@ static int qmi_query_single_sub_cell_status(uint32_t subs_id) {
         return -1;
     }
 
+    if (offline) *offline = bind_ok && reg_state == 0;
     char mode_str[128];
     format_nas_mode_pref(mode_pref, mode_str, sizeof(mode_str));
     printf("CELL_NAS sub=%u node=%u port=%u bind=%s mode_pref=0x%04x(%s) net_sel=%d reg_state=%d(%s) roam=%d plmn=%s\n",
@@ -3586,6 +3589,10 @@ static int qmi_query_single_sub_cell_status(uint32_t subs_id) {
            reg_state, nas_reg_state_desc(reg_state, roam), roam, plmn);
     close(fd);
     return 0;
+}
+
+static int qmi_query_single_sub_cell_status(uint32_t subs_id) {
+    return qmi_read_cell_status(subs_id, NULL);
 }
 
 /* 按槽位执行只读 QMI_NAS 核验 */

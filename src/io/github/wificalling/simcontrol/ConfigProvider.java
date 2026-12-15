@@ -94,7 +94,17 @@ public final class ConfigProvider extends ContentProvider {
     private void cancel(){state.remove("wifiReconnectUntil");state.remove("dnsUntil");epoch++;phone.removeIf(b->!b.getBoolean("closing",false));ims.clear();state.putString("progress","操作已取消");}
     private static final List<String> CONFIRMED=Arrays.asList("fixCountry","country","acceptedCountry","overwrite","master","home","roaming","keepSms","acceptedSms","confirmedIdentity");
     private void clearPending(SharedPreferences.Editor e,int s){String k=Contract.k(s,"");e.remove(k+"pendingIntent");for(String field:CONFIRMED)e.remove(k+"pending."+field);}
-    private void clearIntent(SharedPreferences.Editor e,int s){e.putBoolean(Contract.k(s,"intent"),false).putBoolean(Contract.k(s,"paused"),false);clearPending(e,s);}
+    private void clearIntent(SharedPreferences.Editor e,int s){
+        e.putBoolean(Contract.k(s,"intent"),false).putBoolean(Contract.k(s,"paused"),false);
+        clearPending(e,s);
+        if(Contract.VENUS){
+            state.remove(Contract.k(s,"phase"));
+            for(String field:Arrays.asList("networkImsKnown","networkImsState","networkImsRat",
+                    "networkImsTime","networkImsElapsed","networkImsIdentity","networkImsError",
+                    "networkImsRows","networkImsDetails","networkImsPid","networkImsHal"))
+                state.remove(Contract.k(s,field));
+        }
+    }
     @Override public synchronized Bundle call(String method,String arg,Bundle raw){
         if(Contract.VENUS&&"venusRelay".equals(method)&&uid("com.qualcomm.qti.cne")){
             Bundle current=snapshot(),reply=new Bundle();
@@ -315,9 +325,7 @@ public final class ConfigProvider extends ContentProvider {
                     if(Contract.VENUS){
                         state.remove("dnsUntil");state.remove("wifiReconnectUntil");
                         state.putString(prefix+"phase",identity.isEmpty()?"等待 SIM 插入":"请确认当前 SIM 并开启 Wi-Fi 通话");
-                        for(String field:Arrays.asList("networkImsKnown","networkImsState","networkImsRat",
-                             "networkImsTime","networkImsElapsed","networkImsIdentity","networkImsError",
-                             "networkImsRows","networkImsDetails","imsCountry"))state.remove(prefix+field);
+                        state.remove(prefix+"imsCountry");
                         e.remove(prefix+"nasState");
                     }
                     for(String key:Arrays.asList("fixCountry","country","acceptedCountry","overwrite","master","home","roaming","keepSms","acceptedSms","confirmedIdentity")){
