@@ -168,7 +168,6 @@ final class Coordinator {
      if(verifyCountry&&SystemClock.elapsedRealtime()>=followup){
       checkCountry(epoch,sampled,"wait-15s",plan.syncSim);followup=Long.MAX_VALUE;
       if(temporaryDns&&!current.getBoolean(k+"imsRegistered")&&!current.getBoolean(k+"wfcAvailable")){
-       ensureDns(epoch,sampled,wifiHandle);
        Bundle beforeRetry=new Bundle();beforeRetry.putString("identity",sampled.getString(k+"identity",""));
        boolean queried=false;
        try{Rpc.request(context,"ims","networkStatus",slot,beforeRetry,epoch);queried=true;}
@@ -177,20 +176,8 @@ final class Coordinator {
        current=state();
        if(VenusActivation.canRetry(queried&&StatusViewModel.networkImsFresh(current,slot),
           current.getInt(k+"networkImsState",-1),current.getBoolean(k+"imsRegistered"),current.getBoolean(k+"wfcAvailable"))){
-        if(current.getLong("networkId")!=wifiHandle)throw new IllegalStateException("Wi-Fi 已切换，请重新确认");
-        phase(slot,"Wi-Fi 已稳定，正在重新请求 IMS 注册…");
-        wfc(slot,false,epoch);
-        long until=SystemClock.elapsedRealtime()+6000;
-        while(state().getBoolean(k+"wfcUser")){
-         checkSession(slot,epoch,sampled);
-         if(SystemClock.elapsedRealtime()>=until)throw new IllegalStateException("等待 Wi-Fi 通话关闭超时");
-         Thread.sleep(250);
-        }
-        checkSession(slot,epoch,sampled);
-        if(state().getLong("networkId")!=wifiHandle)throw new IllegalStateException("Wi-Fi 已切换，请重新确认");
-        checkVenusOffline(epoch);
-        wfc(slot,true,epoch);
-        sendCountry(slot,sampled.getString(k+"identity",""),targets[slot],epoch);
+        // An IWLAN bearer can already be connected while the IMS query still returns state 2.
+        ensureDns(epoch,sampled,wifiHandle);
         retried=true;
        }
       }
@@ -208,7 +195,7 @@ final class Coordinator {
      if(!"已脱网".equals(nas))throw new IllegalStateException("基带驻网核验结果为 "+nas);
     }
     if(verifyCountry)checkCountry(epoch,sampled,"registration-check",plan.syncSim);
-    if(retried)ActivationTrace.write(context,slot,"stable Wi-Fi retry registered="+ready);
+    if(retried)ActivationTrace.write(context,slot,"DNS rechecked, WFC retained, registered="+ready);
     if(!ready&&Contract.VENUS&&state().getBoolean(k+"wfcUser")&&state().getInt(k+"radio",-1)==0){
      checkSession(slot,epoch,sampled);
      QueryStore.query(context,this,progress);
