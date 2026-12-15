@@ -41,7 +41,7 @@ public final class VenusBridge {
 
     private final Service sub = new Service("isub", "ISub");
     private final Service phone = new Service("phone", "ITelephony");
-    private VenusBridge() throws Exception {}
+    VenusBridge() throws Exception {}
 
     int active(int slot) throws Exception {
         for (int id : (int[]) sub.call("getActiveSubIdList", false))

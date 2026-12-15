@@ -15,6 +15,12 @@ public class VenusActivationTest {
             assert !VenusActivation.sameSubscription(sub, sub+1, "A", "A");
             assert !VenusActivation.sameSubscription(sub, -1, "A", "");
         }
+        assert VenusActivation.canRetry(true, 2, false, false);
+        assert !VenusActivation.canRetry(false, 2, false, false);
+        assert !VenusActivation.canRetry(true, 2, true, false);
+        assert !VenusActivation.canRetry(true, 2, false, true);
+        for(int state : new int[]{-1, 0, 1, 3, Integer.MAX_VALUE})
+            assert !VenusActivation.canRetry(true, state, false, false);
         assert !VenusActivation.READ_ONLY.syncSim && !VenusActivation.READ_ONLY.temporaryDns;
         assert VenusActivation.SYNC.syncSim && !VenusActivation.SYNC.temporaryDns;
         assert !VenusActivation.sameSubscription(-1, -1, "", "");

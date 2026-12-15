@@ -20,6 +20,10 @@ final class VenusActivation {
                 ? REOPEN : BASIC;
     }
 
+    static boolean canRetry(boolean fresh, int imsState, boolean registered, boolean voice) {
+        return fresh && imsState == 2 && !registered && !voice;
+    }
+
     static boolean sameSubscription(int initial, int current, String identity, String live) {
         return initial >= 0 && initial == current && identity != null && !identity.isEmpty()
                 && identity.equals(live);

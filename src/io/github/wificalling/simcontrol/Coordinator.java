@@ -169,8 +169,15 @@ final class Coordinator {
       checkCountry(epoch,sampled,"wait-15s",plan.syncSim);followup=Long.MAX_VALUE;
       if(temporaryDns&&!current.getBoolean(k+"imsRegistered")&&!current.getBoolean(k+"wfcAvailable")){
        ensureDns(epoch,sampled,wifiHandle);
+       Bundle beforeRetry=new Bundle();beforeRetry.putString("identity",sampled.getString(k+"identity",""));
+       boolean queried=false;
+       try{Rpc.request(context,"ims","networkStatus",slot,beforeRetry,epoch);queried=true;}
+       catch(Exception stale){checkSession(slot,epoch,sampled);}
+       checkSession(slot,epoch,sampled);
        current=state();
-       if(!current.getBoolean(k+"imsRegistered")&&!current.getBoolean(k+"wfcAvailable")){
+       if(VenusActivation.canRetry(queried&&StatusViewModel.networkImsFresh(current,slot),
+          current.getInt(k+"networkImsState",-1),current.getBoolean(k+"imsRegistered"),current.getBoolean(k+"wfcAvailable"))){
+        if(current.getLong("networkId")!=wifiHandle)throw new IllegalStateException("Wi-Fi 已切换，请重新确认");
         phase(slot,"Wi-Fi 已稳定，正在重新请求 IMS 注册…");
         wfc(slot,false,epoch);
         long until=SystemClock.elapsedRealtime()+6000;
@@ -207,7 +214,7 @@ final class Coordinator {
      QueryStore.query(context,this,progress);
      checkSession(slot,epoch,sampled);
      awaitingRegistration|=1<<slot;
-     phase(slot,"蜂窝已关闭 · 等待运营商注册 Wi-Fi 通话");
+     phase(slot,"蜂窝已关闭 · 等待 IMS 注册 Wi-Fi 通话");
      continue;
     }
     if(!ready)throw new IllegalStateException("Wi-Fi 已重连，VoWiFi 尚未恢复");
