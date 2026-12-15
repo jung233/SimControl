@@ -1,6 +1,7 @@
 package io.github.wificalling.simcontrol.venus;
 
 import android.content.Context;
+import android.content.ContextWrapper;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
@@ -47,8 +48,17 @@ public final class VenusImsProbe {
         Class<?> at = Class.forName("android.app.ActivityThread");
         Object thread = at.getMethod("systemMain").invoke(null);
         Context system = (Context)at.getMethod("getSystemContext").invoke(thread);
-        Context shell = system.createPackageContext("com.android.shell", 0);
-        ConnectivityManager cm = shell.getSystemService(ConnectivityManager.class);
+        Context shell = new ContextWrapper(system.createPackageContext("com.android.shell", 0)) {
+            @Override public String getOpPackageName() { return "com.android.shell"; }
+            @Override public Context getApplicationContext() { return this; }
+        };
+        Class<?> api = Class.forName("android.net.IConnectivityManager");
+        Object handle = Class.forName("android.os.ServiceManager").getMethod("getService",String.class)
+                .invoke(null,Context.CONNECTIVITY_SERVICE);
+        Object service = Class.forName(api.getName()+"$Stub").getMethod("asInterface",android.os.IBinder.class)
+                .invoke(null,handle);
+        ConnectivityManager cm = ConnectivityManager.class.getConstructor(Context.class,api)
+                .newInstance(shell,service);
         VenusBridge bridge = new VenusBridge();
         check(bridge, sub);
         Network wifi = cm.getActiveNetwork();
